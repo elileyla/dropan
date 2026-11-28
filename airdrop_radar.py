@@ -740,76 +740,6 @@ def score_emoji(score: int) -> str:
     return "🔴"
 
 
-def build_main_message(items: list[dict], new_keys: set[str], top_n: int) -> str:
-    now = datetime.now(timezone.utc)
-    shown = items[:top_n]
-    lines = [
-        f"📡 <b>رادار ایردراپ</b> · {fa_date(now)}",
-        f"{fa_digits(len(shown))} ایردراپ برتر از {fa_digits(len(items))} مورد تازه",
-        "🟢 خیلی معتبر   🟡 معتبر   🟠 متوسط   🔴 نیاز به بررسی",
-        "",
-    ]
-    for idx, item in enumerate(shown, 1):
-        score = item["score"]
-        badge = " 🆕" if item["key"] in new_keys else ""
-        investors = item.get("investors", [])
-        inv_text = "، ".join(investors[:2]) or "نامشخص"
-        if len(investors) > 2:
-            inv_text += f" (+{fa_digits(len(investors) - 2)})"
-        followers = fa_number(item["followers"]) if item.get("followers", 0) else "نامشخص"
-        lines.extend([
-            f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> · <b>{fa_digits(score)}</b>/۱۰۰ {score_emoji(score)}{badge}",
-            f"💰 {esc(fa_money(item.get('funding', 0)))}   🐦 {esc(followers)}   👥 {esc(inv_text)}",
-            f"🏷 {esc(item.get('category') or 'نامشخص')}   🔗 <a href=\"{esc(item['url'])}\">جزئیات</a>",
-            SEPARATOR,
-        ])
-    lines.append("⚠️ پاداش تضمینی نیست؛ قبل از اتصال کیف پول، لینک رسمی پروژه را بررسی کنید.")
-    return "\n".join(lines)
-
-
-def build_testnet_message(testnet_items: list[dict], testnet_new: set[str]) -> str:
-    now = datetime.now(timezone.utc)
-    shown = testnet_items[:5]
-    lines = [
-        f"🧪 <b>تستنت و سوشال</b> · {fa_digits(len(testnet_items))} مورد در حال پیگیری",
-        "بر اساس تایید پاداش، ریسک/KYC و تازگی",
-        "",
-    ]
-    status_fa = {
-        "confirmed_reward": "پاداش تاییدشده", "points_only": "فقط امتیاز",
-        "possible_airdrop": "احتمالی", "confirmed": "توکن تاییدشده",
-        "planned": "توکن برنامهریزی شده", "none": "بدون توکن",
-    }
-    risk_fa = {"low": "پایین", "medium": "متوسط", "high": "بالا"}
-    kyc_fa = {"not_required": "لازم نیست", "required": "لازم است", "unknown": "نامشخص"}
-    for idx, item in enumerate(shown, 1):
-        badge = " 🆕" if item["key"] in testnet_new else ""
-        tags = " ".join(item.get("tags", [])).lower()
-        if item.get("ap_status"):
-            status = status_fa.get(item["ap_status"], item["ap_status"])
-        elif "airdrop confirmed" in tags or "token confirmed" in tags:
-            status = "ایردراپ تاییدشده"
-        elif "token planned" in tags:
-            status = "توکن برنامهریزی شده"
-        else:
-            status = status_fa.get(item.get("token_status") or "", "نامشخص")
-        risk = risk_fa.get(item.get("ap_risk", ""), "نامشخص")
-        kyc = kyc_fa.get(item.get("ap_kyc", ""), "نامشخص")
-        date = item.get("updated") or item.get("added")
-        age = (now - date).days if date else None
-        age_text = f"{fa_digits(age)} روز پیش" if age is not None else "نامشخص"
-        time_part = f" · ⏱ {fa_digits(int(item['ap_minutes']))} دقیقه" if item.get("ap_minutes") else ""
-        recheck = " · بازبررسی لازم" if item.get("ap_action") == "watch" else ""
-        lines.extend([
-            f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> · <b>{fa_digits(item['score'])}</b>/۱۰۰ {score_emoji(item['score'])}{badge}",
-            f"✅ {esc(status)} · ⚠️ ریسک {esc(risk)} · 🔐 KYC {esc(kyc)}{time_part}",
-            f"📅 {esc(age_text)}{recheck}   🔗 <a href=\"{esc(item['url'])}\">راهنما</a>",
-            SEPARATOR,
-        ])
-    lines.append("🧪 تستنتها رایگاناند ولی پاداششان تضمینی نیست؛ هرگز پول پرداخت نکنید.")
-    return "\n".join(lines)
-
-
 def build_messages(
     items: list[dict],
     new_keys: set[str],
@@ -817,10 +747,59 @@ def build_messages(
     testnet_items: list[dict] | None,
     testnet_new: set[str] | None,
 ) -> list[str]:
-    messages = [build_main_message(items, new_keys, top_n)]
+    """One compact message: a single line per opportunity, no separators."""
+    now = datetime.now(timezone.utc)
+    testnet_items = testnet_items or []
+    testnet_new = testnet_new or set()
+    shown = items[:top_n]
+    lines = [f"📡 <b>رادار ایردراپ</b> · {fa_date(now)}", ""]
+
+    lines.append(f"<b>ایردراپها</b> · {fa_digits(len(shown))} از {fa_digits(len(items))}")
+    for idx, item in enumerate(shown, 1):
+        badge = " 🆕" if item["key"] in new_keys else ""
+        followers = fa_number(item["followers"]) if item.get("followers", 0) else "—"
+        lines.append(
+            f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> {fa_digits(item['score'])}{score_emoji(item['score'])}{badge}"
+            f" · {esc(fa_money(item.get('funding', 0)))} · {esc(followers)} فالوور"
+            f" · <a href=\"{esc(item['url'])}\">جزئیات</a>"
+        )
+    lines.append("")
+
     if testnet_items:
-        messages.append(build_testnet_message(testnet_items, testnet_new or set()))
-    return messages
+        lines.append(
+            f"<b>🧪 تستنت و سوشال</b> · {fa_digits(min(5, len(testnet_items)))} از "
+            f"{fa_digits(len(testnet_items))}"
+        )
+        status_fa = {
+            "confirmed_reward": "پاداش تاییدشده", "points_only": "فقط امتیاز",
+            "possible_airdrop": "احتمالی", "confirmed": "توکن تاییدشده",
+            "planned": "توکن برنامهریزی شده", "none": "بدون توکن",
+        }
+        risk_fa = {"low": "پایین", "medium": "متوسط", "high": "بالا"}
+        kyc_fa = {"not_required": "لازم نیست", "required": "لازم است", "unknown": "نامشخص"}
+        for idx, item in enumerate(testnet_items[:5], 1):
+            badge = " 🆕" if item["key"] in testnet_new else ""
+            tags = " ".join(item.get("tags", [])).lower()
+            if item.get("ap_status"):
+                status = status_fa.get(item["ap_status"], item["ap_status"])
+            elif "airdrop confirmed" in tags or "token confirmed" in tags:
+                status = "ایردراپ تاییدشده"
+            elif "token planned" in tags:
+                status = "توکن برنامهریزی شده"
+            else:
+                status = status_fa.get(item.get("token_status") or "", "نامشخص")
+            risk = risk_fa.get(item.get("ap_risk", ""), "نامشخص")
+            kyc = kyc_fa.get(item.get("ap_kyc", ""), "نامشخص")
+            lines.append(
+                f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> "
+                f"{fa_digits(item['score'])}{score_emoji(item['score'])}{badge}"
+                f" · {esc(status)} · ریسک {esc(risk)} · KYC {esc(kyc)}"
+                f" · <a href=\"{esc(item['url'])}\">راهنما</a>"
+            )
+        lines.append("")
+
+    lines.append("⚠️ پاداش تضمینی نیست؛ لینک رسمی پروژه را بررسی کنید.")
+    return ["\n".join(lines)]
 
 
 # --------------------------------------------------------------------------- #
