@@ -444,6 +444,33 @@ def fetch_followers(handle: str) -> int:
     return 0
 
 
+def fetch_99_twitter(item: dict) -> str | None:
+    """Project's X handle from 99airdrops detail page (JSON-LD about.sameAs)."""
+    try:
+        safe_key = re.sub(r"[^A-Za-z0-9_-]", "_", item["key"])
+        html = get_text(item["url"], f"99-detail-{safe_key}.html", 24 * 3600)
+    except Exception:
+        return None
+    for block in re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S):
+        try:
+            data = json.loads(block)
+        except json.JSONDecodeError:
+            continue
+        graph = data.get("@graph", [data])
+        for node in graph:
+            about = node.get("about") or {}
+            for link in about.get("sameAs", []) or []:
+                handle = twitter_handle(link)
+                if handle and handle.lower() != "99airdrops":
+                    return handle
+    for handle in re.findall(
+        r"https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]{2,15})", html
+    ):
+        if handle.lower() != "99airdrops":
+            return handle
+    return None
+
+
 def fetch_icodrops_twitter(item: dict) -> str | None:
     """Project's own X handle from its IcoDrops detail page (authoritative)."""
     try:
@@ -654,6 +681,12 @@ def build_testnet_items(max_age_days: int, main_fresh: list[dict]) -> list[dict]
         out[-1]["score"], out[-1]["breakdown"] = score_testnet_item(out[-1])
 
     out.sort(key=lambda x: x["score"], reverse=True)
+    # Only the few items that will be shown get extra follower enrichment.
+    for item in out[:8]:
+        handle = fetch_99_twitter(item)
+        if handle:
+            item["twitter"] = handle
+            item["followers"] = fetch_followers(handle)
     log(f"Testnet/social fresh items: {len(out)}")
     return out
 
@@ -791,6 +824,7 @@ def build_messages(
         }
         risk_fa = {"low": "پایین", "medium": "متوسط", "high": "بالا"}
         kyc_fa = {"not_required": "لازم نیست", "required": "لازم است", "unknown": "نامشخص"}
+        potential_fa = {"high": "بالا", "medium": "متوسط", "low": "پایین"}
         for idx, item in enumerate(testnet_items[:5], 1):
             badge = " 🆕" if item["key"] in testnet_new else ""
             tags = " ".join(item.get("tags", [])).lower()
@@ -802,14 +836,57 @@ def build_messages(
                 status = "توکن برنامهریزی شده"
             else:
                 status = status_fa.get(item.get("token_status") or "", "نامشخص")
-            risk = risk_fa.get(item.get("ap_risk", ""), "نامشخص")
-            kyc = kyc_fa.get(item.get("ap_kyc", ""), "نامشخص")
+
+            # Only show risk/KYC when a source actually knows them.
+            if item.get("ap_risk") in risk_fa:
+                risk = risk_fa[item["ap_risk"]]
+            elif "high risk" in tags:
+                risk = "بالا"
+            elif "no vcs" in tags:
+                risk = "متوسط"
+            else:
+                risk = None
+            if item.get("ap_kyc") in kyc_fa:
+                kyc = kyc_fa[item["ap_kyc"]]
+            elif "kyc" in tags:
+                kyc = "لازم است"
+            else:
+                kyc = None
+
+            cost = item.get("cost", "")
+            cost_fa = {"free": "رایگان", "paid": "نیاز به سپرده"}.get(cost)
+            chain = (item.get("chain") or "").replace("-", " ").strip()
+            date = item.get("updated") or item.get("added")
+            age = (now - date).days if date else None
+            age_fa = f"تازگی: {fa_digits(age)} روز پیش" if age is not None else None
+            followers = (
+                f"فالوور: {fa_number(item['followers'])}"
+                if item.get("followers", 0) else None
+            )
+
+            row1 = [f"وضعیت: {esc(status)}"]
+            if risk:
+                row1.append(f"ریسک: {esc(risk)}")
+            if kyc:
+                row1.append(f"KYC: {esc(kyc)}")
+            row2 = []
+            if cost_fa:
+                row2.append(f"هزینه: {cost_fa}")
+            if item.get("potential") in potential_fa:
+                row2.append(f"پتانسیل: {potential_fa[item['potential']]}")
+            if chain:
+                row2.append(f"زنجیره: {esc(chain)}")
+            row3 = [x for x in (age_fa, followers) if x]
+
             lines.extend([
                 f"{fa_digits(idx)}) {item['name']} — {score_emoji(item['score'])} {fa_digits(item['score'])}/۱۰۰{badge}",
-                f"   وضعیت: {esc(status)}     ریسک: {esc(risk)}     KYC: {esc(kyc)}",
-                f"   لینک: {short_url(item['url'])}",
-                "",
+                "   " + "     ".join(row1),
             ])
+            if row2:
+                lines.append("   " + "     ".join(row2))
+            if row3:
+                lines.append("   " + "     ".join(row3))
+            lines.extend([f"   لینک: {short_url(item['url'])}", ""])
 
     lines.append("⚠️ پاداش تضمینی نیست؛ لینک رسمی پروژه را بررسی کنید.")
     return ["\n".join(lines)]
