@@ -1,0 +1,9 @@
+# Never commit your real Telegram credentials
+config.json
+
+# Local caches and dedupe state (GitHub Actions restores them via actions/cache)
+cache/
+state.json
+
+__pycache__/
+*.pyc

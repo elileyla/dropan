@@ -1,0 +1,50 @@
+name: Daily Airdrop Radar
+
+# GitHub Actions cron is always UTC. 04:30 UTC = 08:00 Tehran (UTC+3:30).
+# GitHub may delay scheduled runs by a few minutes during peak load.
+on:
+  schedule:
+    - cron: '30 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: airdrop-radar
+  cancel-in-progress: false
+
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: pip install requests beautifulsoup4
+
+      # Each run restores the previous run's cache/state.json, then saves a new
+      # one, so 🆕 detection keeps working across separate GitHub runner VMs.
+      - name: Restore cache and state
+        uses: actions/cache@v4
+        with:
+          path: |
+            cache
+            state.json
+          key: airdrop-radar-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            airdrop-radar-${{ runner.os }}-
+
+      - name: Run radar and send Telegram digest
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python airdrop_radar.py

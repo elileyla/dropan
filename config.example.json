@@ -1,0 +1,10 @@
+{
+  "telegram": {
+    "bot_token": "123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "chat_id": "123456789"
+  },
+  "settings": {
+    "max_age_days": 60,
+    "top_n": 10
+  }
+}
