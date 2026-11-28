@@ -684,21 +684,19 @@ def chunk_text(text: str, limit: int = 3900) -> list[str]:
 
 
 def send_telegram(token: str, chat_id: str, text: str) -> None:
+    """Plain text only: no HTML tags that could leak into RTL-rendered messages."""
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    for i, chunk in enumerate(chunk_text(text)):
+    chunks = chunk_text(text)
+    for i, chunk in enumerate(chunks):
         payload = {
             "chat_id": chat_id,
             "text": chunk,
-            "parse_mode": "HTML",
             "disable_web_page_preview": True,
         }
         r = SESSION.post(url, json=payload, timeout=30)
         if r.status_code != 200 or not r.json().get("ok"):
-            # Retry once in plain text (HTML parse errors are common with odd names).
-            payload.pop("parse_mode", None)
-            r = SESSION.post(url, json=payload, timeout=30)
-        r.raise_for_status()
-        if i + 1 < len(chunk_text(text)):
+            raise RuntimeError(f"Telegram error: {r.status_code} {r.text[:200]}")
+        if i + 1 < len(chunks):
             time.sleep(0.5)
 
 
@@ -724,10 +722,20 @@ def fa_number(value: int) -> str:
 
 
 def fa_money(value: float) -> str:
-    raw = fmt_money(value)
-    if raw == "نامشخص":
-        return raw
-    return fa_digits(raw[1:]) + "$"
+    """Pure Persian phrase, avoids bidi scrambling from 'M$' next to Persian digits."""
+    if value <= 0:
+        return "نامشخص"
+    if value >= 1e9:
+        return f"{fa_digits(round(value / 1e9, 1))} میلیارد دلار"
+    if value >= 1e6:
+        return f"{fa_digits(round(value / 1e6, 1))} میلیون دلار"
+    if value >= 1e3:
+        return f"{fa_digits(round(value / 1e3, 1))} هزار دلار"
+    return f"{fa_digits(round(value))} دلار"
+
+
+def short_url(url: str) -> str:
+    return re.sub(r"^https?://(?:www\.)?", "", url or "").rstrip("/")
 
 
 def score_emoji(score: int) -> str:
@@ -747,29 +755,35 @@ def build_messages(
     testnet_items: list[dict] | None,
     testnet_new: set[str] | None,
 ) -> list[str]:
-    """One compact message: a single line per opportunity, no separators."""
+    """Plain text, labelled lines: stable layout in RTL Telegram clients."""
     now = datetime.now(timezone.utc)
     testnet_items = testnet_items or []
     testnet_new = testnet_new or set()
     shown = items[:top_n]
-    lines = [f"📡 <b>رادار ایردراپ</b> · {fa_date(now)}", ""]
 
-    lines.append(f"<b>ایردراپها</b> · {fa_digits(len(shown))} از {fa_digits(len(items))}")
+    lines = [
+        "📡 رادار ایردراپ",
+        fa_date(now),
+        "",
+        f"ایردراپها — {fa_digits(len(shown))} از {fa_digits(len(items))}",
+        "",
+    ]
     for idx, item in enumerate(shown, 1):
         badge = " 🆕" if item["key"] in new_keys else ""
-        followers = fa_number(item["followers"]) if item.get("followers", 0) else "—"
-        lines.append(
-            f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> {fa_digits(item['score'])}{score_emoji(item['score'])}{badge}"
-            f" · {esc(fa_money(item.get('funding', 0)))} · {esc(followers)} فالوور"
-            f" · <a href=\"{esc(item['url'])}\">جزئیات</a>"
-        )
-    lines.append("")
+        followers = fa_number(item["followers"]) if item.get("followers", 0) else "نامشخص"
+        lines.extend([
+            f"{fa_digits(idx)}) {item['name']} — {score_emoji(item['score'])} {fa_digits(item['score'])}/۱۰۰{badge}",
+            f"   سرمایه: {fa_money(item.get('funding', 0))}     فالوور: {esc(followers)}",
+            f"   لینک: {short_url(item['url'])}",
+            "",
+        ])
 
     if testnet_items:
-        lines.append(
-            f"<b>🧪 تستنت و سوشال</b> · {fa_digits(min(5, len(testnet_items)))} از "
-            f"{fa_digits(len(testnet_items))}"
-        )
+        lines.extend([
+            "━━━━━━━━━━━━━━",
+            f"🧪 تستنت و سوشال — {fa_digits(min(5, len(testnet_items)))} از {fa_digits(len(testnet_items))}",
+            "",
+        ])
         status_fa = {
             "confirmed_reward": "پاداش تاییدشده", "points_only": "فقط امتیاز",
             "possible_airdrop": "احتمالی", "confirmed": "توکن تاییدشده",
@@ -790,13 +804,12 @@ def build_messages(
                 status = status_fa.get(item.get("token_status") or "", "نامشخص")
             risk = risk_fa.get(item.get("ap_risk", ""), "نامشخص")
             kyc = kyc_fa.get(item.get("ap_kyc", ""), "نامشخص")
-            lines.append(
-                f"{fa_digits(idx)}) <b>{esc(item['name'])}</b> "
-                f"{fa_digits(item['score'])}{score_emoji(item['score'])}{badge}"
-                f" · {esc(status)} · ریسک {esc(risk)} · KYC {esc(kyc)}"
-                f" · <a href=\"{esc(item['url'])}\">راهنما</a>"
-            )
-        lines.append("")
+            lines.extend([
+                f"{fa_digits(idx)}) {item['name']} — {score_emoji(item['score'])} {fa_digits(item['score'])}/۱۰۰{badge}",
+                f"   وضعیت: {esc(status)}     ریسک: {esc(risk)}     KYC: {esc(kyc)}",
+                f"   لینک: {short_url(item['url'])}",
+                "",
+            ])
 
     lines.append("⚠️ پاداش تضمینی نیست؛ لینک رسمی پروژه را بررسی کنید.")
     return ["\n".join(lines)]
